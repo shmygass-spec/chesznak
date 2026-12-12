@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
@@ -107,9 +108,23 @@ public class MainActivity extends Activity {
     }
 
     private class Bridge {
-        // Копия файла в Документы/Марки; существующий файл с тем же именем перезаписывается.
         @JavascriptInterface
         public String saveFile(String name, String text) {
+            return store(name, text.getBytes(StandardCharsets.UTF_8), name.endsWith(".csv") ? "text/csv" : "text/plain");
+        }
+
+        @JavascriptInterface
+        public String saveBase64(String name, String b64, String mime) {
+            return store(name, Base64.decode(b64, Base64.DEFAULT), mime);
+        }
+
+        @JavascriptInterface
+        public String shareBase64(String name, String b64, String mime) {
+            return send(name, Base64.decode(b64, Base64.DEFAULT), mime);
+        }
+
+        // Копия файла в Документы/Марки; существующий файл с тем же именем перезаписывается.
+        private String store(String name, byte[] bytes, String mime) {
             try {
                 ContentResolver cr = getContentResolver();
                 Uri coll = MediaStore.Files.getContentUri("external");
@@ -123,13 +138,13 @@ public class MainActivity extends Activity {
                 if (uri == null) {
                     ContentValues v = new ContentValues();
                     v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-                    v.put(MediaStore.MediaColumns.MIME_TYPE, name.endsWith(".csv") ? "text/csv" : "text/plain");
+                    v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
                     v.put(MediaStore.MediaColumns.RELATIVE_PATH, rel);
                     uri = cr.insert(coll, v);
                 }
                 if (uri == null) return "нет доступа к папке";
                 try (OutputStream o = cr.openOutputStream(uri, "wt")) {
-                    o.write(text.getBytes(StandardCharsets.UTF_8));
+                    o.write(bytes);
                 }
                 return "ok";
             } catch (Exception e) {
@@ -137,23 +152,27 @@ public class MainActivity extends Activity {
             }
         }
 
-        // Отправка файла в другое приложение (Telegram, диск, почта).
         @JavascriptInterface
         public String shareFile(String name, String text) {
+            return send(name, text.getBytes(StandardCharsets.UTF_8), "text/csv");
+        }
+
+        // Отправка файла в другое приложение (Telegram, диск, почта).
+        private String send(String name, byte[] bytes, final String mime) {
             try {
                 File dir = new File(getCacheDir(), "share");
                 if (!dir.exists()) dir.mkdirs();
                 File f = new File(dir, name);
                 try (FileOutputStream o = new FileOutputStream(f)) {
-                    o.write(text.getBytes(StandardCharsets.UTF_8));
+                    o.write(bytes);
                 }
                 final Uri u = FileProvider.getUriForFile(MainActivity.this, "ru.marki.app.files", f);
                 runOnUiThread(() -> {
                     Intent i = new Intent(Intent.ACTION_SEND);
-                    i.setType("text/csv");
+                    i.setType(mime);
                     i.putExtra(Intent.EXTRA_STREAM, u);
                     i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    startActivity(Intent.createChooser(i, "Отправить копию"));
+                    startActivity(Intent.createChooser(i, "Отправить файл"));
                 });
                 return "ok";
             } catch (Exception e) {
