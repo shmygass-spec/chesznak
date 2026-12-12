@@ -261,8 +261,8 @@ function readZx(c){
   const px=c.getContext('2d').getImageData(0,0,c.width,c.height).data,lum=new Uint8ClampedArray(c.width*c.height);
   for(let i=0;i<lum.length;i++)lum[i]=(px[i*4]*2+px[i*4+1]*5+px[i*4+2])/8;
   const src=new Z.RGBLuminanceSource(lum,c.width,c.height);
-  for(const B of[Z.HybridBinarizer,Z.GlobalHistogramBinarizer]){
-    try{return{raw:reader.decode(new Z.BinaryBitmap(new B(src)),hints).getText(),img:jpeg(c,0,0,c.width,c.height)}}catch(e){}
+  for(const inv of[false,true])for(const B of[Z.HybridBinarizer,Z.GlobalHistogramBinarizer]){
+    try{return{raw:reader.decode(new Z.BinaryBitmap(new B(inv?src.invert():src)),hints).getText(),img:jpeg(c,0,0,c.width,c.height)}}catch(e){}
   }
   return null;
 }
@@ -317,9 +317,8 @@ async function startCam(){
     await new Promise(ok=>setTimeout(ok,150));
     if(my!==session||!v.videoWidth)continue;
     try{
-      let r;
-      if(d)r=await readNative(d,v);
-      else{const side=Math.min(v.videoWidth,v.videoHeight);draw(c,v,side,side,1,600,0);
+      let r=d?await readNative(d,v):null;
+      if(!r){const side=Math.min(v.videoWidth,v.videoHeight);draw(c,v,side,side,1,600,0);
         // квадрат из центра кадра, поочерёдно крупнее
         const g=c.getContext('2d'),k=[.8,.55,.35][n%3],q=side*k;g.drawImage(v,(v.videoWidth-q)/2,(v.videoHeight-q)/2,q,q,0,0,c.width,c.height);r=readZx(c)}
       if(r&&my===session){if(accept(r)){navigator.vibrate&&navigator.vibrate(80);stopCam();$('price').focus()}else $('camMsg').textContent=parseCode(r.raw).error}
