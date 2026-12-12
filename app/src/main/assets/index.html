@@ -71,6 +71,7 @@ summary{cursor:pointer;font-weight:600;padding:10px 0}
     <button id="txt">Только коды TXT</button>
   </div>
   <button id="copyAll">Скопировать все коды за день</button>
+  <div class="row"><button id="xlsxDay">Excel за день</button><button id="xlsxDayShare">Отправить Excel</button></div>
   <div id="backup" hidden style="display:flex;flex-direction:column;gap:10px">
     <h2>Копия на телефоне</h2>
     <button id="folder" hidden>Выбрать папку для копии</button>
@@ -185,10 +186,10 @@ function render(){
     const acts=el('div',null,'row'),c=el('button','Копировать коды'),d=el('button','Весь чек выведен');
     c.onclick=()=>copy(g.map(x=>x.ki).join('\n'));
     d.onclick=()=>{d.disabled=true;a.querySelectorAll('.item').forEach(i=>i.parentNode.className='out');setTimeout(()=>mark(g,true),800)};
-    acts.append(c,d);a.append(acts);return a}));
+    acts.append(c,d);a.append(acts,xlsxRow(g));return a}));
   $('doneTitle').textContent=`Выведено (${done.length})`;
   $('doneList').replaceChildren(...groupBy(done,x=>x.date+'|'+x.check).map(g=>{
-    const a=el('article');a.append(el('h2',`Чек № ${g[0].check} от ${ru(g[0].date)}`),...g.map(row));return a}));
+    const a=el('article');a.append(el('h2',`Чек № ${g[0].check} от ${ru(g[0].date)}`),...g.map(row),xlsxRow(g));return a}));
 }
 async function save(name,data){
   if(window.Android){const r=Android.saveFile(name,data);$('msg2').textContent=r==='ok'?`Файл ${name} сохранён в Документы/Марки.`:'Не удалось сохранить: '+r;return}
@@ -354,6 +355,60 @@ $('restore').onchange=async e=>{
     say(`Восстановлено марок: ${add}. Пропущено: ${skip}.`);render();
   }catch(err){say('Не удалось прочитать файл.')}
 };
+
+// ===== Excel (.xlsx) без библиотек =====
+const CRC=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=CRC[(c^b[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
+function zipStore(files){
+  const enc=new TextEncoder(),parts=[],cen=[];let off=0;
+  const u16=n=>[n&255,(n>>8)&255],u32=n=>[n&255,(n>>8)&255,(n>>16)&255,(n>>24)&255];
+  for(const[name,text]of files){
+    const nb=enc.encode(name),d=enc.encode(text),crc=crc32(d);
+    const lh=new Uint8Array([...u32(0x04034b50),...u16(20),...u16(0),...u16(0),...u16(0),...u16(0x21),...u32(crc),...u32(d.length),...u32(d.length),...u16(nb.length),...u16(0),...nb]);
+    parts.push(lh,d);
+    cen.push(new Uint8Array([...u32(0x02014b50),...u16(20),...u16(20),...u16(0),...u16(0),...u16(0),...u16(0x21),...u32(crc),...u32(d.length),...u32(d.length),...u16(nb.length),...u16(0),...u16(0),...u16(0),...u16(0),...u32(0),...u32(off),...nb]));
+    off+=lh.length+d.length;
+  }
+  const csize=cen.reduce((n,x)=>n+x.length,0);
+  const end=new Uint8Array([...u32(0x06054b50),...u16(0),...u16(0),...u16(files.length),...u16(files.length),...u32(csize),...u32(off),...u16(0)]);
+  const all=[...parts,...cen,end],out=new Uint8Array(all.reduce((n,x)=>n+x.length,0));
+  let o=0;for(const x of all){out.set(x,o);o+=x.length}return out;
+}
+const xe=v=>String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+function xlsxFor(list){
+  const sst=[],idx=new Map(),sid=v=>{v=String(v);if(!idx.has(v)){idx.set(v,sst.length);sst.push(v)}return idx.get(v)};
+  const col='ABCDE',str=(r,c,v)=>`<c r="${col[c]}${r}" t="s"><v>${sid(v)}</v></c>`;
+  const head=['Код маркировки','Цена','Вид первичного документа','Номер первичного документа','Дата первичного документа'];
+  let rows=`<row r="1">${head.map((h,c)=>str(1,c,h)).join('')}</row>`;
+  list.forEach((x,i)=>{const r=i+2;rows+=`<row r="${r}">${str(r,0,x.ki)}<c r="B${r}"><v>${(x.price/100).toFixed(2)}</v></c>${str(r,2,'RECEIPT')}${str(r,3,x.check)}${str(r,4,ru(x.date))}</row>`});
+  const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main',rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships',pk='http://schemas.openxmlformats.org/package/2006/relationships',H='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  return zipStore([
+    ['[Content_Types].xml',H+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+    ['_rels/.rels',H+`<Relationships xmlns="${pk}"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ['xl/workbook.xml',H+`<workbook xmlns="${ns}" xmlns:r="${rel}"><sheets><sheet name="Лист1" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels',H+`<Relationships xmlns="${pk}"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/sharedStrings" Target="sharedStrings.xml"/><Relationship Id="rId3" Type="${rel}/styles" Target="styles.xml"/></Relationships>`],
+    ['xl/styles.xml',H+`<styleSheet xmlns="${ns}"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs></styleSheet>`],
+    ['xl/sharedStrings.xml',H+`<sst xmlns="${ns}" count="${sst.length}" uniqueCount="${sst.length}">${sst.map(v=>`<si><t xml:space="preserve">${xe(v)}</t></si>`).join('')}</sst>`],
+    ['xl/worksheets/sheet1.xml',H+`<worksheet xmlns="${ns}"><cols><col min="1" max="1" width="40" customWidth="1"/><col min="2" max="5" width="22" customWidth="1"/></cols><sheetData>${rows}</sheetData></worksheet>`],
+  ]);
+}
+function b64(u8){let s='';for(let i=0;i<u8.length;i+=8192)s+=String.fromCharCode.apply(null,u8.subarray(i,i+8192));return btoa(s)}
+function exportXlsx(list,share){
+  if(!list.length){$('msg2').textContent='Нечего выгружать.';return}
+  const checks=[...new Set(list.map(x=>x.check))],dates=[...new Set(list.map(x=>x.date))];
+  const name=(checks.length===1?`chek-${checks[0].replace(/[^0-9A-Za-z_-]/g,'')||'bez-nomera'}-${dates[0]}`:`marki-${$('day').value}`)+'.xlsx';
+  const data=xlsxFor(list),mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  if(window.Android){
+    const r=share?Android.shareBase64(name,b64(data),mime):Android.saveBase64(name,b64(data),mime);
+    $('msg2').textContent=r==='ok'?(share?'Выберите, куда отправить файл '+name:`Файл ${name} сохранён в Документы/Марки.`):'Не удалось: '+r;return;
+  }
+  const a=el('a');a.href=URL.createObjectURL(new Blob([data],{type:mime}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1e4);
+  $('msg2').textContent=`Файл ${name} в папке «Загрузки».`;
+}
+function xlsxRow(g){
+  const r=el('div',null,'row'),a=el('button','Сохранить Excel'),b=el('button','Отправить Excel');
+  a.onclick=()=>exportXlsx(g,false);b.onclick=()=>exportXlsx(g,true);r.append(a,b);return r;
+}
+$('xlsxDay').onclick=()=>exportXlsx(pending(),false);
+$('xlsxDayShare').onclick=()=>exportXlsx(pending(),true);
 </script>
-
-
