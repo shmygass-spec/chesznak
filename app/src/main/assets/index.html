@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="theme-color" content="#0b6b57">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>body{margin:0}[hidden]{display:none!important}</style>
+<title>Марки за день</title>
+<meta name="claude:search" content="Приложение для телефона: фото марки «Честный знак», цена и номер чека. Список продаж за день по чекам, копирование кодов и выгрузка в CSV или TXT. Учёт марок для вывода из оборота.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<script src="zxing.min.js"></script>
+<style>
+/* одна колонка: приём марки, затем чеки за день */
+:root{--bg:#eef1f0;--card:#fff;--fg:#14201d;--mut:#586763;--line:#c9d3d0;--acc:#0b6b57;--on:#fff;--warn:#9a4a00;--head:"Golos Text",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1614;--card:#18221f;--fg:#e6eeeb;--mut:#9aaca6;--line:#31413c;--acc:#4cc9a8;--on:#06201a;--warn:#ffb266;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1614;--card:#18221f;--fg:#e6eeeb;--mut:#9aaca6;--line:#31413c;--acc:#4cc9a8;--on:#06201a;--warn:#ffb266;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:16px/1.45 var(--head)}
+main{max-width:520px;margin:auto;padding-block:16px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:14px}
+h1{font-size:1.4rem;margin:0}h2{font-size:1.05rem;margin:0}
+section,article{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+label{font-size:.82rem;color:var(--mut);display:flex;flex-direction:column;gap:4px;min-width:0}
+input,textarea{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:11px;width:100%;min-width:0}
+textarea{font:13px var(--mono);resize:vertical}
+button,.btn{font:600 1rem var(--head);border-radius:8px;border:1px solid var(--acc);background:transparent;color:var(--acc);padding:11px 14px;cursor:pointer;text-align:center}
+.primary,.scan{background:var(--acc);color:var(--on)}
+.scan{padding:20px;font-size:1.15rem;display:block}
+.scan:focus-within,:focus-visible{outline:3px solid var(--fg);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;opacity:0}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.msg{margin:0;color:var(--warn);font-size:.9rem}
+.mut{color:var(--mut);font-size:.85rem;margin:0}
+.code{font:12px var(--mono);overflow-wrap:anywhere}
+.item{display:flex;gap:8px;justify-content:space-between;align-items:start;border-top:1px dashed var(--line);padding-top:8px}
+.item>div{min-width:0}
+.small{font-size:.85rem;padding:6px 10px}
+summary{cursor:pointer;font-weight:600;padding:10px 0}
+#doneList{display:flex;flex-direction:column;gap:14px;margin-top:6px}
+.out{background:rgba(214,40,40,.14);border:2px solid #d62828;border-radius:8px;padding:8px}
+.out .item{border-top:0;padding-top:0;opacity:.55}
+.thumb{padding:0;width:64px;height:64px;flex:none;overflow:hidden;background:#fff}
+.thumb img,#shot{display:block;width:100%;height:100%;object-fit:contain}
+#shot{width:140px;height:140px;background:#fff;border-radius:8px;align-self:center}
+.over{position:fixed;inset:0;z-index:20;background:#000;color:#fff;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:14px;padding:16px}
+.over video,.over img{width:min(100%,460px);aspect-ratio:1;object-fit:cover;border-radius:10px}
+.over img{object-fit:contain;background:#fff}
+.over button{background:#fff;color:#000;border-color:#fff;min-width:220px}
+</style>
+<main>
+<h1>Марки за день</h1>
+<p class="msg" id="store" hidden></p>
+<section>
+  <button class="scan" id="live" hidden>Сканировать камерой</button>
+  <label class="btn scan" id="photoBtn">Сфотографировать марку<input class="sr" type="file" accept="image/*" capture="environment" id="photo"></label>
+  <label>Код марки (заполнится после фото, можно сканером)<textarea id="code" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></label>
+  <img id="shot" alt="Снимок марки" hidden>
+  <div class="row">
+    <label>Цена, ₽<input id="price" inputmode="decimal" enterkeyhint="done"></label>
+    <label>Номер чека<input id="check" inputmode="numeric" enterkeyhint="done"></label>
+  </div>
+  <label>Дата чека<input id="date" type="date"></label>
+  <button class="primary" id="save">Сохранить марку</button>
+  <p class="mut">Сохраняется само, когда заполнены код, цена и номер чека и вы нажали «Готово» или закончили ввод.</p>
+  <p class="msg" id="msg" role="status"></p>
+</section>
+<section>
+  <h2>Чеки за день</h2>
+  <label>Показать день<input id="day" type="date"></label>
+  <p class="mut" id="total"></p>
+  <div class="row">
+    <button id="csv">Таблица CSV</button>
+    <button id="txt">Только коды TXT</button>
+  </div>
+  <button id="copyAll">Скопировать все коды за день</button>
+  <div id="backup" hidden style="display:flex;flex-direction:column;gap:10px">
+    <h2>Копия на телефоне</h2>
+    <button id="folder" hidden>Выбрать папку для копии</button>
+    <div id="restoreRow" hidden><label class="btn" style="display:block">Восстановить из файла CSV<input class="sr" type="file" id="restore" accept=".csv,text/csv,text/plain"></label></div>
+    <button id="share" hidden>Отправить копию (Telegram, диск)</button>
+    <p class="mut" id="bk" role="status"></p>
+  </div>
+  <p class="msg" id="msg2" role="status"></p>
+  <textarea id="out" rows="6" readonly hidden></textarea>
+</section>
+<div id="list" style="display:contents"></div>
+<details id="doneBox">
+  <summary id="doneTitle">Выведено</summary>
+  <div id="doneList"></div>
+</details>
+</main>
+<div class="over" id="cam" hidden>
+  <video id="video" playsinline muted></video>
+  <p id="camMsg">Наведите на квадратный код марки</p>
+  <button id="torch" hidden>Включить фонарик</button>
+  <button id="camClose">Закрыть</button>
+</div>
+<div class="over" id="view" hidden><img id="big" alt="Снимок марки"><button id="viewClose">Закрыть</button></div>
+<script>
+const $=id=>document.getElementById(id), GS='\x1d';
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const ru=d=>d.split('-').reverse().join('.');
+const money=k=>(k/100).toFixed(2);
+// код идентификации без криптохвоста
+function parseCode(raw){
+  let s=raw.replace(/^[\s\x1d]+|[\s\x1d]+$/g,'').replace(/^\]d2/,'').replace(/<GS>|␝/g,GS).replace(/^\x1d/,'');
+  if(/[А-Яа-яЁё]/.test(s))return{error:'В коде русские буквы. Переключите клавиатуру на английскую и отсканируйте снова.'};
+  const m=s.match(/^\(?01\)?(\d{14})\(?21\)?(.+)$/s);
+  if(!m){
+    if(s.length===29&&/^\d{14}/.test(s))return{ki:s.slice(0,21)};
+    return{error:'Это не похоже на марку «Честный знак». Нужен квадратный код DataMatrix, он начинается с 01.'};
+  }
+  let serial=m[2];
+  if(serial.includes(GS))serial=serial.split(GS)[0];
+  else serial=serial.replace(/91.{4}92.{40,}$/,'').replace(/93.{4}$/,'');
+  if(!serial||serial.length>20)return{error:'Не удалось отделить серийный номер. Сфотографируйте марку камерой.'};
+  return{ki:'01'+m[1]+'21'+serial};
+}
+let items=[],db=null,col=null;
+let idb=null,pic='';
+function openIdb(){return new Promise((ok,no)=>{const r=indexedDB.open('marks',1);r.onupgradeneeded=()=>r.result.createObjectStore('m',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=no})}
+function tx(mode,fn){return new Promise((ok,no)=>{const t=idb.transaction('m',mode),r=fn(t.objectStore('m'));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=no})}
+async function idOf(ki){const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(ki));return[...new Uint8Array(h)].slice(0,16).map(b=>b.toString(16).padStart(2,'0')).join('')}
+const ready=(async()=>{
+  await new Promise(r=>setTimeout(r));
+  try{
+    if(window.claude){
+      db=await claude.use('db');const user=await claude.use('user');const uid=user&&await user.id();
+      if(db&&uid){col=db.collection('data/users/'+uid);
+        col.onSnapshot(s=>{items=s.docs.map(d=>({id:d.id,...d.data()}));render()},()=>warn('Не удаётся прочитать список. Обновите страницу.'));
+        return}
+    }
+  }catch(e){}
+  col=null;
+  try{idb=await openIdb();items=await tx('readonly',o=>o.getAll());warn(window.Android?'Записи хранятся в приложении. Копия каждого дня лежит в папке Документы/Марки.':'Записи сохраняются только на этом телефоне в этом браузере. Выгружайте список в конце дня.')}
+  catch(e){warn('Браузер не даёт сохранять записи. Выйдите из режима инкогнито.')}
+  render();
+})();
+function warn(t){$('store').textContent=t;$('store').hidden=false}
+async function put(it){
+  if(col){const{id,...body}=it;await col.doc(id).set(body)}
+  else{await tx('readwrite',o=>o.put(it));items=items.filter(x=>x.id!==it.id).concat(it);render()}
+}
+async function del(id){if(col)await col.doc(id).delete();else{await tx('readwrite',o=>o.delete(id));items=items.filter(x=>x.id!==id);render()}}
+$('save').onclick=async()=>{
+  const say=t=>$('msg').textContent=t;
+  const p=parseCode($('code').value);if(p.error)return say($('code').value.trim()?p.error:'Сфотографируйте марку или введите код.');
+  const price=Number($('price').value.replace(/\s/g,'').replace(',','.'));
+  if(!(price>0))return say('Введите цену, например 1299,90.');
+  const check=$('check').value.trim();if(!check)return say('Введите номер чека.');
+  const date=$('date').value;if(!date)return say('Укажите дату чека.');
+  $('save').disabled=true;
+  try{
+    await ready;
+    const id=await idOf(p.ki),old=items.find(x=>x.id===id);
+    if(old)return say('Эта марка уже сохранена: чек '+old.check+' от '+ru(old.date)+'.');
+    await put({id,ki:p.ki,price:Math.round(price*100),check,date,at:Date.now(),done:false,img:pic});
+    setPic('');
+    $('code').value='';$('price').value='';$('day').value=date;render();
+    say('Сохранено. Номер чека оставлен для следующего товара.');
+    if(!window.claude)backup(date);
+  }catch(e){say('Не сохранилось. Проверьте интернет и нажмите ещё раз.')}
+  finally{$('save').disabled=false}
+};
+const dayItems=()=>items.filter(x=>x.date===$('day').value).sort((a,b)=>a.at-b.at);
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+async function copy(text){
+  try{await navigator.clipboard.writeText(text);$('msg2').textContent='Скопировано.';$('out').hidden=true}
+  catch(e){$('out').hidden=false;$('out').value=text;$('out').select();$('msg2').textContent='Выделите и скопируйте коды из поля ниже.';$('out').scrollIntoView({block:'center'})}
+}
+const mark=async(list,done)=>{try{for(const x of list)await put({...x,done});if(!window.claude&&(dir||window.Android))for(const d of new Set(list.map(x=>x.date)))await backup(d)}catch(e){$('msg2').textContent='Отметка не сохранилась.'}};
+function row(x){
+  const r=el('div',null,'item'),t=el('div'),acts=el('div',null,'row'),m=el('button',x.done?'Вернуть':'Выведено','small'+(x.done?'':' primary')),b=el('button','Удалить','small');
+  t.append(el('div',money(x.price)+' ₽'),el('div',x.ki,'code'));
+  if(/^data:image\/jpeg;base64,/.test(x.img)){const th=el('button',null,'thumb'),im=el('img');im.src=x.img;im.alt='Открыть снимок марки';th.append(im);th.onclick=()=>{$('big').src=x.img;$('view').hidden=false};r.append(t,th)}else r.append(t);
+  m.onclick=()=>{m.disabled=true;if(x.done)return mark([x],false);box.className='out';setTimeout(()=>mark([x],true),800)};
+  b.onclick=()=>{if(b.dataset.sure)del(x.id).catch(()=>$('msg2').textContent='Не удалось удалить.');else{b.dataset.sure=1;b.textContent='Точно удалить?'}};
+  acts.append(m,b);const box=el('div');box.style.cssText='display:flex;flex-direction:column;gap:8px';if(x.done)box.className='out';box.append(r,acts);return box;
+}
+function groupBy(list,key){const g=new Map();list.forEach(x=>(g.get(key(x))||g.set(key(x),[]).get(key(x))).push(x));return[...g.values()]}
+const pending=()=>dayItems().filter(x=>!x.done);
+function render(){
+  const all=dayItems(),list=pending(),groups=groupBy(list,x=>x.check),done=items.filter(x=>x.done).sort((a,b)=>b.date.localeCompare(a.date)||b.at-a.at);
+  $('total').textContent=list.length?`Не выведено: ${list.length}, чеков: ${groups.length}, сумма: ${money(list.reduce((s,x)=>s+x.price,0))} ₽`:all.length?'Все марки за этот день выведены.':'За этот день марок пока нет.';
+  $('list').replaceChildren(...groups.map(g=>{
+    const a=el('article');a.append(el('h2',`Чек № ${g[0].check}`),...g.map(row));
+    const acts=el('div',null,'row'),c=el('button','Копировать коды'),d=el('button','Весь чек выведен');
+    c.onclick=()=>copy(g.map(x=>x.ki).join('\n'));
+    d.onclick=()=>{d.disabled=true;a.querySelectorAll('.item').forEach(i=>i.parentNode.className='out');setTimeout(()=>mark(g,true),800)};
+    acts.append(c,d);a.append(acts);return a}));
+  $('doneTitle').textContent=`Выведено (${done.length})`;
+  $('doneList').replaceChildren(...groupBy(done,x=>x.date+'|'+x.check).map(g=>{
+    const a=el('article');a.append(el('h2',`Чек № ${g[0].check} от ${ru(g[0].date)}`),...g.map(row));return a}));
+}
+async function save(name,data){
+  if(window.Android){const r=Android.saveFile(name,data);$('msg2').textContent=r==='ok'?`Файл ${name} сохранён в Документы/Марки.`:'Не удалось сохранить: '+r;return}
+  if(!window.claude){const a=el('a');a.href=URL.createObjectURL(new Blob([data]));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1e4);$('msg2').textContent='Файл в папке «Загрузки».';return}
+  const dl=await claude.use('downloads');
+  if(!dl){$('msg2').textContent='Здесь скачивание недоступно, поэтому показываю текст для копирования.';return copy(data)}
+  try{await dl.save({filename:name,data});$('msg2').textContent='Файл сохранён.'}
+  catch(e){$('msg2').textContent=e.code==='declined'?'Сохранение отменено.':'Не удалось сохранить файл. Скопируйте коды кнопкой ниже.'}
+}
+const q=v=>'"'+String(v).replace(/"/g,'""')+'"';
+function need(){const l=pending();if(!l.length)$('msg2').textContent='За этот день нечего выгружать.';return l.length?l:null}
+const csvFor=date=>'﻿'+['Код;Цена;Номер чека;Дата чека;Выведено',...items.filter(x=>x.date===date).sort((a,b)=>a.at-b.at).map(x=>[q(x.ki),money(x.price).replace('.',','),q(x.check),ru(x.date),x.done?'да':'нет'].join(';'))].join('\r\n');
+$('csv').onclick=()=>{if(dayItems().length)save(`marki-${$('day').value}.csv`,csvFor($('day').value))};
+// копия вне браузера: выбранная папка или «Загрузки»
+let dir=null;
+function dirStore(mode,fn){return new Promise((ok,no)=>{const o=indexedDB.open('marks-dir',1);o.onupgradeneeded=()=>o.result.createObjectStore('d');o.onerror=no;o.onsuccess=()=>{const t=o.result.transaction('d',mode),r=fn(t.objectStore('d'));t.oncomplete=()=>ok(r.result);t.onerror=no}})}
+const stamp=()=>new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+async function backup(date){
+  const name=`marki-${date}.csv`,data=csvFor(date);
+  if(window.Android){const r=Android.saveFile(name,data);$('bk').textContent=r==='ok'?`Копия ${name} в Документы/Марки, ${stamp()}.`:'Копия не записалась: '+r;return}
+  if(dir){
+    try{
+      if(await dir.queryPermission({mode:'readwrite'})!=='granted'&&await dir.requestPermission({mode:'readwrite'})!=='granted')throw 0;
+      const w=await(await dir.getFileHandle(name,{create:true})).createWritable();await w.write(data);await w.close();
+      $('bk').textContent=`Копия ${name} в папке «${dir.name}», ${stamp()}.`;return;
+    }catch(e){$('bk').textContent='В папку записать не вышло, копия скачана в «Загрузки».'}
+  }
+  const a=el('a');a.href=URL.createObjectURL(new Blob([data]));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1e4);
+  if(!dir)$('bk').textContent=`Копия ${name} скачана в «Загрузки», ${stamp()}.`;
+}
+if(!window.claude){
+  $('backup').hidden=false;
+  navigator.storage&&navigator.storage.persist&&navigator.storage.persist().catch(()=>{});
+  if(window.showDirectoryPicker){
+    const use=h=>{dir=h;$('bk').textContent=`Папка для копии: «${h.name}».`};
+    $('folder').hidden=false;
+    $('folder').onclick=async()=>{try{const h=await showDirectoryPicker({mode:'readwrite'});use(h);dirStore('readwrite',o=>o.put(h,'h')).catch(()=>{})}catch(e){if(e.name!=='AbortError')$('bk').textContent='Эту папку выбрать нельзя. Создайте новую, например «Марки».'}};
+    dirStore('readonly',o=>o.get('h')).then(h=>h&&use(h)).catch(()=>{});
+  }
+  if(window.Android){
+    $('share').hidden=false;
+    $('share').onclick=()=>{if(!dayItems().length)return;const r=Android.shareFile(`marki-${$('day').value}.csv`,csvFor($('day').value));if(r!=='ok')$('msg2').textContent='Не удалось отправить: '+r};
+    $('photoBtn').hidden=true;$('restoreRow').hidden=false;
+  }
+  const file=()=>new File([csvFor($('day').value)],`marki-${$('day').value}.csv`,{type:'text/csv'});
+  if(!window.Android&&navigator.canShare&&navigator.canShare({files:[new File(['1'],'a.csv',{type:'text/csv'})]})){
+    $('share').hidden=false;
+    $('share').onclick=async()=>{if(!dayItems().length)return;try{await navigator.share({files:[file()]})}catch(e){if(e.name!=='AbortError')$('msg2').textContent='Отправить не вышло. Нажмите «Таблица CSV» и перешлите файл вручную.'}};
+  }
+}
+$('txt').onclick=()=>{const l=need();if(l)save(`kody-${$('day').value}.txt`,l.map(x=>x.ki).join('\r\n'))};
+$('copyAll').onclick=()=>{const l=need();if(l)copy(l.map(x=>x.ki).join('\n'))};
+$('day').onchange=render;
+$('date').value=$('day').value=today();
+// распознавание DataMatrix
+function setPic(d){pic=d;$('shot').hidden=!d;if(d)$('shot').src=d}
+$('code').oninput=()=>setPic('');
+function jpeg(src,x,y,w,h){const c=document.createElement('canvas'),k=Math.min(1,360/Math.max(w,h));c.width=Math.round(w*k);c.height=Math.round(h*k);c.getContext('2d').drawImage(src,x,y,w,h,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.75)}
+async function nativeReader(){try{if('BarcodeDetector'in window&&(await BarcodeDetector.getSupportedFormats()).includes('data_matrix'))return new BarcodeDetector({formats:['data_matrix']})}catch(e){}return null}
+async function readNative(d,src){
+  const r=await d.detect(src);if(!r.length)return null;
+  const b=r[0].boundingBox,p=Math.max(b.width,b.height)*.15,x=Math.max(0,b.x-p),y=Math.max(0,b.y-p);
+  const W=src.videoWidth||src.width,H=src.videoHeight||src.height;
+  return{raw:r[0].rawValue,img:jpeg(src,x,y,Math.min(W-x,b.width+2*p),Math.min(H-y,b.height+2*p))};
+}
+function readZx(c){
+  if(!window.ZXing)throw new Error('lib');
+  const Z=ZXing,reader=new Z.DataMatrixReader(),hints=new Map([[Z.DecodeHintType.TRY_HARDER,true]]);
+  const px=c.getContext('2d').getImageData(0,0,c.width,c.height).data,lum=new Uint8ClampedArray(c.width*c.height);
+  for(let i=0;i<lum.length;i++)lum[i]=(px[i*4]*2+px[i*4+1]*5+px[i*4+2])/8;
+  const src=new Z.RGBLuminanceSource(lum,c.width,c.height);
+  for(const B of[Z.HybridBinarizer,Z.GlobalHistogramBinarizer]){
+    try{return{raw:reader.decode(new Z.BinaryBitmap(new B(src)),hints).getText(),img:jpeg(c,0,0,c.width,c.height)}}catch(e){}
+  }
+  return null;
+}
+function draw(c,src,W,H,crop,size,rot){
+  const w=W*crop,h=H*crop,k=Math.min(1,size/Math.max(w,h)),g=c.getContext('2d',{willReadFrequently:true});
+  c.width=c.height=Math.ceil(Math.max(w,h)*k);
+  g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);
+  g.translate(c.width/2,c.height/2);g.rotate(rot*Math.PI/180);
+  g.drawImage(src,(W-w)/2,(H-h)/2,w,h,-w*k/2,-h*k/2,w*k,h*k);
+  g.setTransform(1,0,0,1,0,0);
+}
+async function decode(file){
+  const img=await createImageBitmap(file),d=await nativeReader();
+  if(d){const r=await readNative(d,img);if(r)return r}
+  const c=document.createElement('canvas');
+  for(const crop of[1,.7,.5,.35,.25])for(const size of[1000,700,450])for(const rot of[0,45]){
+    draw(c,img,img.width,img.height,crop,size,rot);
+    const r=readZx(c);if(r)return r;
+    await new Promise(ok=>setTimeout(ok));
+  }
+  return null;
+}
+function accept(r){
+  const p=parseCode(r.raw);
+  if(p.error){$('msg').textContent=p.error;return false}
+  $('code').value=p.ki;setPic(r.img);$('msg').textContent='Марка прочитана. Введите цену и номер чека.';return true;
+}
+$('photo').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  $('msg').textContent='Читаю марку…';$('code').value='';setPic('');
+  try{
+    const r=await decode(f);
+    if(r)accept(r);else $('msg').textContent='Марка не прочиталась. Снимите ближе, ровно по центру, без бликов.';
+  }catch(err){$('msg').textContent=err.message==='lib'?'Модуль распознавания не загрузился. Обновите страницу.':'Не удалось открыть фото. Попробуйте ещё раз.'}
+};
+// живая камера и фонарик (только вне Claude)
+let stream=null,session=0,lit=false;
+function stopCam(){session++;stream&&stream.getTracks().forEach(t=>t.stop());stream=null;$('cam').hidden=true}
+async function startCam(){
+  stopCam();const my=session;
+  $('cam').hidden=false;$('torch').hidden=true;lit=false;$('torch').textContent='Включить фонарик';$('camMsg').textContent='Наведите на квадратный код марки';
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
+    if(my!==session){s.getTracks().forEach(t=>t.stop());return}
+    stream=s;$('video').srcObject=s;await $('video').play();
+  }catch(e){if(my===session){stopCam();$('msg').textContent='Камера не открылась. Разрешите доступ к камере в настройках браузера.'}return}
+  const track=stream.getVideoTracks()[0];
+  $('torch').hidden=!(track.getCapabilities&&track.getCapabilities().torch);
+  $('torch').onclick=async()=>{try{await track.applyConstraints({advanced:[{torch:!lit}]});lit=!lit;$('torch').textContent=lit?'Выключить фонарик':'Включить фонарик'}catch(e){$('camMsg').textContent='Фонарик не включился.'}};
+  const d=await nativeReader(),c=document.createElement('canvas'),v=$('video');
+  for(let n=0;my===session;n++){
+    await new Promise(ok=>setTimeout(ok,150));
+    if(my!==session||!v.videoWidth)continue;
+    try{
+      let r;
+      if(d)r=await readNative(d,v);
+      else{const side=Math.min(v.videoWidth,v.videoHeight);draw(c,v,side,side,1,600,0);
+        // квадрат из центра кадра, поочерёдно крупнее
+        const g=c.getContext('2d'),k=[.8,.55,.35][n%3],q=side*k;g.drawImage(v,(v.videoWidth-q)/2,(v.videoHeight-q)/2,q,q,0,0,c.width,c.height);r=readZx(c)}
+      if(r&&my===session){if(accept(r)){navigator.vibrate&&navigator.vibrate(80);stopCam();$('price').focus()}else $('camMsg').textContent=parseCode(r.raw).error}
+    }catch(e){if(e.message==='lib'){stopCam();$('msg').textContent='Модуль распознавания не загрузился. Проверьте интернет.'}}
+  }
+}
+if(!window.claude&&navigator.mediaDevices){$('live').hidden=false;$('photoBtn').className='btn';$('live').onclick=startCam}
+$('camClose').onclick=stopCam;
+$('viewClose').onclick=()=>$('view').hidden=true;
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCam()});
+// автосохранение: «Готово» на клавиатуре или выход из полей ввода
+const filled=()=>$('code').value.trim()&&$('price').value.trim()&&$('check').value.trim();
+const auto=()=>{if(filled()&&!$('save').disabled)$('save').click()};
+for(const id of['price','check']){
+  $(id).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$(id).blur();auto()}});
+  $(id).addEventListener('blur',()=>setTimeout(()=>{if(!['code','price','check','date'].includes(document.activeElement.id)&&$('cam').hidden)auto()},400));
+}
+// восстановление записей из CSV-копии
+$('restore').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  const say=t=>$('bk').textContent=t;
+  try{
+    await ready;
+    const lines=(await f.text()).replace(/^﻿/,'').split(/\r?\n/).filter(Boolean).slice(1);
+    let add=0,skip=0,n=0;
+    for(const ln of lines){
+      const c=[];ln.replace(/("([^"]|"")*"|[^;]*)(;|$)/g,(m,v)=>{if(m!=='')c.push(v.replace(/^"|"$/g,'').replace(/""/g,'"'));return m});
+      const p=parseCode(c[0]||'');const d=(c[3]||'').split('.');const price=Number((c[1]||'').replace(',','.'));
+      if(p.error||d.length!==3||!(price>0)||!c[2]){skip++;continue}
+      const id=await idOf(p.ki);if(items.some(x=>x.id===id)){skip++;continue}
+      await put({id,ki:p.ki,price:Math.round(price*100),check:c[2],date:`${d[2]}-${d[1]}-${d[0]}`,at:Date.now()+n++,done:(c[4]||'').trim()==='да',img:''});add++;
+    }
+    say(`Восстановлено марок: ${add}. Пропущено: ${skip}.`);render();
+  }catch(err){say('Не удалось прочитать файл.')}
+};
+</script>
+
+

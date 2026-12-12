@@ -1,0 +1,26 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'ru.marki.app'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'ru.marki.app'
+        minSdk 29
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+    signingConfigs {
+        main {
+            storeFile file('marki.jks')
+            storePassword 'markipass'
+            keyAlias 'marki'
+            keyPassword 'markipass'
+        }
+    }
+    buildTypes {
+        release { signingConfig signingConfigs.main; minifyEnabled false }
+        debug { signingConfig signingConfigs.main }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies { implementation 'androidx.webkit:webkit:1.11.0' }
