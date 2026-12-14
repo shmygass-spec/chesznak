@@ -25,7 +25,12 @@ import android.webkit.WebViewClient;
 import androidx.core.content.FileProvider;
 import androidx.webkit.WebViewAssetLoader;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import org.json.JSONObject;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -108,6 +113,52 @@ public class MainActivity extends Activity {
     }
 
     private class Bridge {
+        // Асинхронный POST: результат возвращается в JS через window.__http(id, статус, текст).
+        @JavascriptInterface
+        public void httpPost(String id, String url, String token, String body) {
+            request(id, "POST", url, token, body);
+        }
+
+        @JavascriptInterface
+        public void httpGet(String id, String url) {
+            request(id, "GET", url, null, null);
+        }
+
+        private void request(final String id, final String method, final String url, final String token, final String body) {
+            new Thread(() -> {
+                int status = 0;
+                String text;
+                try {
+                    HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                    c.setConnectTimeout(15000);
+                    c.setReadTimeout(20000);
+                    c.setRequestMethod(method);
+                    c.setRequestProperty("Content-Type", "application/json");
+                    c.setRequestProperty("Accept", "application/json");
+                    if (token != null && !token.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + token);
+                    if (body != null) {
+                        c.setDoOutput(true);
+                        try (OutputStream o = c.getOutputStream()) {
+                            o.write(body.getBytes(StandardCharsets.UTF_8));
+                        }
+                    }
+                    status = c.getResponseCode();
+                    InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+                    ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                    if (in != null) {
+                        byte[] buf = new byte[4096];
+                        int n;
+                        while ((n = in.read(buf)) > 0 && bo.size() < 300000) bo.write(buf, 0, n);
+                    }
+                    text = new String(bo.toByteArray(), StandardCharsets.UTF_8);
+                } catch (Exception e) {
+                    text = "network: " + e.getMessage();
+                }
+                final String js = "window.__http(" + JSONObject.quote(id) + "," + status + "," + JSONObject.quote(text) + ")";
+                runOnUiThread(() -> web.evaluateJavascript(js, null));
+            }).start();
+        }
+
         @JavascriptInterface
         public String saveFile(String name, String text) {
             return store(name, text.getBytes(StandardCharsets.UTF_8), name.endsWith(".csv") ? "text/csv" : "text/plain");
