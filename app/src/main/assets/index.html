@@ -53,6 +53,7 @@ summary{cursor:pointer;font-weight:600;padding:10px 0}
   <label class="btn scan" id="photoBtn">Сфотографировать марку<input class="sr" type="file" accept="image/*" capture="environment" id="photo"></label>
   <label>Код марки (заполнится после фото, можно сканером)<textarea id="code" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></label>
   <img id="shot" alt="Снимок марки" hidden>
+  <label>Название товара (запоминается по коду товара)<input id="name" autocomplete="off" enterkeyhint="done"></label>
   <div class="row">
     <label>Цена, ₽<input id="price" inputmode="decimal" enterkeyhint="done"></label>
     <label>Номер чека<input id="check" inputmode="numeric" enterkeyhint="done"></label>
@@ -82,6 +83,18 @@ summary{cursor:pointer;font-weight:600;padding:10px 0}
   <p class="msg" id="msg2" role="status"></p>
   <textarea id="out" rows="6" readonly hidden></textarea>
 </section>
+<details id="cfg" hidden>
+  <summary>Название из «Честного знака»</summary>
+  <section style="margin-top:8px">
+    <p class="mut">Ключ и токен хранятся только в этом телефоне. С ними приложение само запрашивает название товара при сканировании. Если указан API Key, используется он.</p>
+    <label>API Key Национального каталога<input id="nkkey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label>Адрес карточки товара (из документации каталога; {gtin} и {key} подставятся сами)<input id="nkurl" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label>Токен «Честного знака» (если нет API Key)<input id="tok" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label>Адрес запроса<input id="apiurl" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <div class="row"><button id="cfgSave">Сохранить</button><button id="cfgTest">Проверить на коде</button></div>
+    <p class="mut" id="cfgMsg" role="status" style="overflow-wrap:anywhere"></p>
+  </section>
+</details>
 <div id="list" style="display:contents"></div>
 <details id="doneBox">
   <summary id="doneTitle">Выведено</summary>
@@ -116,6 +129,17 @@ function parseCode(raw){
   return{ki:'01'+m[1]+'21'+serial};
 }
 let items=[],db=null,col=null;
+const gtinOf=ki=>ki.slice(2,16);
+let names={};try{names=JSON.parse(localStorage.getItem('names'))||{}}catch(e){}
+const saveNames=()=>{try{localStorage.setItem('names',JSON.stringify(names))}catch(e){}};
+const nameOf=x=>x.name||names[gtinOf(x.ki)]||'';
+function fillName(){
+  const p=parseCode($('code').value);if(p.error)return;
+  const n=names[gtinOf(p.ki)];
+  if(n&&!$('name').dataset.typed){$('name').value=n}
+  else if(!n&&!$('name').dataset.typed)$('name').value='';
+}
+$('name').addEventListener('input',()=>{$('name').dataset.typed='1'});
 let idb=null,pic='';
 function openIdb(){return new Promise((ok,no)=>{const r=indexedDB.open('marks',1);r.onupgradeneeded=()=>r.result.createObjectStore('m',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=no})}
 function tx(mode,fn){return new Promise((ok,no)=>{const t=idb.transaction('m',mode),r=fn(t.objectStore('m'));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=no})}
@@ -153,9 +177,10 @@ $('save').onclick=async()=>{
     await ready;
     const id=await idOf(p.ki),old=items.find(x=>x.id===id);
     if(old)return say('Эта марка уже сохранена: чек '+old.check+' от '+ru(old.date)+'.');
-    await put({id,ki:p.ki,price:Math.round(price*100),check,date,at:Date.now(),done:false,img:pic});
+    const nm=$('name').value.trim();if(nm){names[gtinOf(p.ki)]=nm;saveNames()}
+    await put({id,ki:p.ki,price:Math.round(price*100),check,date,at:Date.now(),done:false,img:pic,name:nm||names[gtinOf(p.ki)]||''});
     setPic('');
-    $('code').value='';$('price').value='';$('day').value=date;render();
+    $('code').value='';$('name').value='';delete $('name').dataset.typed;$('price').value='';$('day').value=date;render();
     say('Сохранено. Номер чека оставлен для следующего товара.');
     if(!window.claude)backup(date);
   }catch(e){say('Не сохранилось. Проверьте интернет и нажмите ещё раз.')}
@@ -170,6 +195,7 @@ async function copy(text){
 const mark=async(list,done)=>{try{for(const x of list)await put({...x,done});if(!window.claude&&(dir||window.Android))for(const d of new Set(list.map(x=>x.date)))await backup(d)}catch(e){$('msg2').textContent='Отметка не сохранилась.'}};
 function row(x){
   const r=el('div',null,'item'),t=el('div'),acts=el('div',null,'row'),m=el('button',x.done?'Вернуть':'Выведено','small'+(x.done?'':' primary')),b=el('button','Удалить','small');
+  if(nameOf(x))t.append(el('div',nameOf(x)));t.lastChild&&(t.lastChild.style.fontWeight='600');
   t.append(el('div',money(x.price)+' ₽'),el('div',x.ki,'code'));
   if(/^data:image\/jpeg;base64,/.test(x.img)){const th=el('button',null,'thumb'),im=el('img');im.src=x.img;im.alt='Открыть снимок марки';th.append(im);th.onclick=()=>{$('big').src=x.img;$('view').hidden=false};r.append(t,th)}else r.append(t);
   m.onclick=()=>{m.disabled=true;if(x.done)return mark([x],false);box.className='out';setTimeout(()=>mark([x],true),800)};
@@ -201,7 +227,7 @@ async function save(name,data){
 }
 const q=v=>'"'+String(v).replace(/"/g,'""')+'"';
 function need(){const l=pending();if(!l.length)$('msg2').textContent='За этот день нечего выгружать.';return l.length?l:null}
-const csvFor=date=>'﻿'+['Код;Цена;Номер чека;Дата чека;Выведено',...items.filter(x=>x.date===date).sort((a,b)=>a.at-b.at).map(x=>[q(x.ki),money(x.price).replace('.',','),q(x.check),ru(x.date),x.done?'да':'нет'].join(';'))].join('\r\n');
+const csvFor=date=>'﻿'+['Код;Цена;Номер чека;Дата чека;Выведено;Название',...items.filter(x=>x.date===date).sort((a,b)=>a.at-b.at).map(x=>[q(x.ki),money(x.price).replace('.',','),q(x.check),ru(x.date),x.done?'да':'нет',q(nameOf(x))].join(';'))].join('\r\n');
 $('csv').onclick=()=>{if(dayItems().length)save(`marki-${$('day').value}.csv`,csvFor($('day').value))};
 // копия вне браузера: выбранная папка или «Загрузки»
 let dir=null;
@@ -246,7 +272,7 @@ $('day').onchange=render;
 $('date').value=$('day').value=today();
 // распознавание DataMatrix
 function setPic(d){pic=d;$('shot').hidden=!d;if(d)$('shot').src=d}
-$('code').oninput=()=>setPic('');
+$('code').oninput=()=>{setPic('');delete $('name').dataset.typed;fillName()};
 function jpeg(src,x,y,w,h){const c=document.createElement('canvas'),k=Math.min(1,360/Math.max(w,h));c.width=Math.round(w*k);c.height=Math.round(h*k);c.getContext('2d').drawImage(src,x,y,w,h,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.75)}
 async function nativeReader(){try{if('BarcodeDetector'in window&&(await BarcodeDetector.getSupportedFormats()).includes('data_matrix'))return new BarcodeDetector({formats:['data_matrix']})}catch(e){}return null}
 async function readNative(d,src){
@@ -288,7 +314,7 @@ async function decode(file){
 function accept(r){
   const p=parseCode(r.raw);
   if(p.error){$('msg').textContent=p.error;return false}
-  $('code').value=p.ki;setPic(r.img);$('msg').textContent='Марка прочитана. Введите цену и номер чека.';return true;
+  $('code').value=p.ki;setPic(r.img);delete $('name').dataset.typed;fillName();if(!$('name').value)$('msg').dataset.ask='1';$('msg').textContent=$('name').value?'Марка прочитана: '+$('name').value+'. Введите цену и номер чека.':'Марка прочитана. Впишите название товара один раз, дальше оно подставится само.';if(!$('name').value)lookupAsync(p.ki);return true;
 }
 $('photo').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
@@ -349,7 +375,7 @@ $('restore').onchange=async e=>{
       const p=parseCode(c[0]||'');const d=(c[3]||'').split('.');const price=Number((c[1]||'').replace(',','.'));
       if(p.error||d.length!==3||!(price>0)||!c[2]){skip++;continue}
       const id=await idOf(p.ki);if(items.some(x=>x.id===id)){skip++;continue}
-      await put({id,ki:p.ki,price:Math.round(price*100),check:c[2],date:`${d[2]}-${d[1]}-${d[0]}`,at:Date.now()+n++,done:(c[4]||'').trim()==='да',img:''});add++;
+      await put({id,ki:p.ki,price:Math.round(price*100),check:c[2],date:`${d[2]}-${d[1]}-${d[0]}`,at:Date.now()+n++,done:(c[4]||'').trim()==='да',img:'',name:(c[5]||'').trim()});if((c[5]||'').trim()){names[gtinOf(p.ki)]=c[5].trim();saveNames()}add++;
     }
     say(`Восстановлено марок: ${add}. Пропущено: ${skip}.`);render();
   }catch(err){say('Не удалось прочитать файл.')}
@@ -410,4 +436,55 @@ function xlsxRow(g){
 }
 $('xlsxDay').onclick=()=>exportXlsx(pending(),false);
 $('xlsxDayShare').onclick=()=>exportXlsx(pending(),true);
+// ===== название из «Честного знака» по токену (только в приложении) =====
+const NK_DEF='https://xn--80aqu.xn----7sbabas4ajkhfocclk9d3cvfsa.xn--p1ai/v3/product?apikey={key}&gtin={gtin}';
+const NK_OLD='https://api.nk.crpt.ru/v3/product?gtin={gtin}&apikey={key}';
+const API_DEF='https://markirovka.crpt.ru/api/v4/true-api/cises/info';
+const cfgGet=()=>{try{return JSON.parse(localStorage.getItem('crpt'))||{}}catch(e){return{}}};
+const pend={};let hid=0;
+window.__http=(id,st,body)=>{const f=pend[id];delete pend[id];f&&f(st,body)};
+function httpReq(get,url,token,body){return new Promise(ok=>{
+  const id='h'+(++hid);pend[id]=(st,b)=>ok({st,b});
+  setTimeout(()=>{if(pend[id]){delete pend[id];ok({st:0,b:'network: нет ответа за 25 секунд'})}},25000);
+  if(get)Android.httpGet(id,url);else Android.httpPost(id,url,token,body)})}
+const httpPost=(u,t,b)=>httpReq(false,u,t,b);
+function findKey(o,key){
+  if(!o||typeof o!=='object')return'';
+  if(typeof o[key]==='string'&&o[key].trim())return o[key].trim();
+  for(const k of Object.keys(o)){const r=findKey(o[k],key);if(r)return r}return'';
+}
+const findName=o=>{for(const k of['good_name','productName','goodName','name']){const r=findKey(o,k);if(r)return r}return''};
+async function lookupName(ki){
+  const c=cfgGet();if(!c.token&&!c.key)return{err:'Не задан ни API Key, ни токен.'};
+  const r=c.key
+    ?await httpReq(true,((c.nkurl&&c.nkurl!==NK_OLD)?c.nkurl:NK_DEF).replace('{gtin}',encodeURIComponent(ki.slice(2,16))).replace('{key}',encodeURIComponent(c.key)))
+    :await httpPost(c.url||API_DEF,c.token,JSON.stringify([ki]));
+  if(r.st===401||r.st===403)return{err:c.key?`Ключ не принят (${r.st}). Проверьте API Key.`:`Токен не принят (${r.st}). Возможно, он истёк.`};
+  if(r.st===0)return{err:'Нет связи: '+r.b.replace('network: ','')};
+  let j;try{j=JSON.parse(r.b)}catch(e){return{err:`Ответ ${r.st}: ${r.b.slice(0,160)}`}}
+  const n=findName(j);
+  return n?{name:n}:{err:`Ответ ${r.st} без названия товара: ${r.b.slice(0,160)}`};
+}
+function lookupAsync(ki){
+  {const c=cfgGet();if(!c.token&&!c.key)return}
+  $('msg').textContent='Ищу название в «Честном знаке»…';
+  lookupName(ki).then(r=>{
+    if(!$('code').value.includes(ki))return;
+    if(r.name){if(!$('name').value&&!$('name').dataset.typed)$('name').value=r.name;$('msg').textContent='Марка прочитана. Название получено из «Честного знака». Введите цену и номер чека.'}
+    else $('msg').textContent='Марка прочитана. Название не получено: '+r.err;
+  });
+}
+if(window.Android){
+  $('cfg').hidden=false;
+  const c=cfgGet();$('tok').value=c.token||'';$('apiurl').value=c.url||API_DEF;$('nkkey').value=c.key||'';$('nkurl').value=(c.nkurl&&c.nkurl!==NK_OLD)?c.nkurl:NK_DEF;
+  $('cfgSave').onclick=()=>{try{localStorage.setItem('crpt',JSON.stringify({token:$('tok').value.trim(),url:$('apiurl').value.trim()||API_DEF,key:$('nkkey').value.trim(),nkurl:$('nkurl').value.trim()||NK_DEF}));$('cfgMsg').textContent='Сохранено.'}catch(e){$('cfgMsg').textContent='Не удалось сохранить.'}};
+  $('cfgTest').onclick=async()=>{
+    $('cfgSave').click();const p=parseCode($('code').value);
+    if(p.error||!$('code').value.trim()){$('cfgMsg').textContent='Сначала отсканируйте марку: код появится в поле выше.';return}
+    $('cfgMsg').textContent='Проверяю…';const r=await lookupName(p.ki);
+    $('cfgMsg').textContent=r.name?'Работает. Название: '+r.name:r.err;
+  };
+}
 </script>
+
+
